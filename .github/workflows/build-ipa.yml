@@ -1,0 +1,88 @@
+# Builds an UNSIGNED VisionClaude .ipa on a GitHub-hosted Mac, for people without a Mac.
+# Sign and install it from Windows with Sideloadly (or AltStore) using your Apple ID.
+#
+# Run it from the repo's Actions tab > "Build unsigned IPA" > Run workflow.
+# The .ipa appears as a downloadable artifact on the finished run.
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      team_id:
+        description: "Your Apple Team ID (10 characters). Meta's SDK reads it from Info.plist, so it must match the team Sideloadly signs with."
+        required: true
+      bundle_id:
+        description: "Bundle ID unique to you, e.g. com.yourname.visionclaude. Keep the same one in Sideloadly."
+        required: true
+        default: "com.yourname.visionclaude"
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick the newest Xcode (needs 26.4+)
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then XCODE=/Applications/Xcode.app; fi
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          VER=$(xcodebuild -version | head -1 | awk '{print $2}')
+          if [ "$(printf '%s\n26.4\n' "$VER" | sort -V | head -1)" != "26.4" ]; then
+            echo "::error::This runner has Xcode $VER; the project needs 26.4 or later."
+            exit 1
+          fi
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Write Local.xcconfig
+        working-directory: ClaudeVision/ios
+        env:
+          TEAM_ID: ${{ inputs.team_id }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+        run: |
+          if ! printf '%s' "$TEAM_ID" | grep -Eq '^[A-Z0-9]{10}$'; then
+            echo "::error::Team ID must be 10 letters/digits."; exit 1
+          fi
+          if ! printf '%s' "$BUNDLE_ID" | grep -Eq '^[A-Za-z0-9.-]+$'; then
+            echo "::error::Bundle ID may only contain letters, digits, dots and dashes."; exit 1
+          fi
+          {
+            echo "DEVELOPMENT_TEAM = $TEAM_ID"
+            echo "PRODUCT_BUNDLE_IDENTIFIER = $BUNDLE_ID"
+          } > Config/Local.xcconfig
+          cat Config/Local.xcconfig
+
+      - name: Generate Xcode project
+        working-directory: ClaudeVision/ios
+        run: xcodegen generate
+
+      - name: Build for iPhone without signing
+        working-directory: ClaudeVision/ios
+        run: |
+          xcodebuild -project ClaudeVision.xcodeproj -scheme ClaudeVision \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package .ipa
+        working-directory: ClaudeVision/ios
+        run: |
+          APP=build/Build/Products/Release-iphoneos/ClaudeVision.app
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :MWDAT:TeamID' "$APP/Info.plist"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          (cd out && zip -qr ../VisionClaude-unsigned.ipa Payload)
+          ls -lh VisionClaude-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VisionClaude-unsigned-ipa
+          path: ClaudeVision/ios/VisionClaude-unsigned.ipa
+          retention-days: 14
