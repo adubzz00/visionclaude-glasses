@@ -15,10 +15,19 @@ on:
         description: "Bundle ID unique to you, e.g. com.yourname.visionclaude. Keep the same one in Sideloadly."
         required: true
         default: "com.yourname.visionclaude"
+      runner:
+        description: "GitHub Mac to build on. If one stays queued, try another (the build stops early if its Xcode is older than 26.4)."
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-26
+          - macos-26-intel
+          - macos-15
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
