@@ -116,6 +116,18 @@ class SessionViewModel: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
 
+                // Silent acknowledgement: a reply of just "✓" means "logged, nothing to say".
+                // Chirp instead of speaking, and free up for the next request right away.
+                if text.trimmingCharacters(in: .whitespacesAndNewlines) == "✓" {
+                    self.transcript.append(TranscriptMessage(role: .assistant, text: "✓"))
+                    self.lastReplyAsked = false
+                    self.isProcessing = false
+                    self.speechManager.playLoggedEarcon()
+                    self.state = .idle
+                    self.startListening()
+                    return
+                }
+
                 self.transcript.append(TranscriptMessage(role: .assistant, text: text))
                 self.lastReplyAsked = text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
                 self.isProcessing = false

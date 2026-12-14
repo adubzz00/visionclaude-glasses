@@ -396,6 +396,11 @@ class SpeechManager: NSObject, ObservableObject {
         playTones([1175.0, 1175.0], duration: 0.05, gap: 0.06)
     }
 
+    /// "Logged it": a quick low-high chirp, used instead of speech for silent acknowledgements.
+    func playLoggedEarcon() {
+        playTones([784.0, 1568.0], duration: 0.07, gap: 0.02)
+    }
+
     private func playTones(_ freqs: [Double], duration dur: Double, gap: Double) {
         let rate = 16000
         var pcm = [Int16]()
