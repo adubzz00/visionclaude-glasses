@@ -645,6 +645,16 @@ class SessionViewModel: ObservableObject {
                 bridge.sendMessage(text: fullText, image: image, source: source)
             }
             print("[Session] Sent to channel: \"\(text)\" with \(image != nil ? "image" : "no image")")
+            // A failed part or "video that": keep the glasses camera rolling for a short clip.
+            if source == "rayban", image != nil, HomeAssistantClient.wantsClip(text) {
+                Task { @MainActor [weak self] in
+                    guard let self, let url = await self.rayBanManager.recordClip(seconds: 4) else { return }
+                    defer { try? FileManager.default.removeItem(at: url) }
+                    guard let data = try? Data(contentsOf: url) else { return }
+                    do { try await self.bridge.uploadClip(for: text, video: data) }
+                    catch { print("[Session] Clip upload failed: \(error)") }
+                }
+            }
             // Reply comes back via onReply callback — don't set isProcessing = false here
 
         } else {

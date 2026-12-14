@@ -47,6 +47,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     private var lastCameraSessionRestart = Date.distantPast
     private var cameraStartBegan = Date.distantPast
     private var cameraIdleTimer: Timer?
+    private var clip: ClipRecorder?
     private static let cameraIdleSeconds: TimeInterval = 10
     private var deviceSelector: AutoDeviceSelector?
     private let sessionTokens = ListenerTokenBag()
@@ -306,6 +307,30 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         return latestFrame
     }
 
+    /// Record a short silent clip from the glasses camera (default 4 s). Returns the MP4 file, or nil.
+    @MainActor
+    func recordClip(seconds: TimeInterval = 4) async -> URL? {
+        guard clip == nil else { return nil }  // one clip at a time
+        if camera == nil && !cameraStarting { Task { await self.startCamera() } }
+        cameraIdleTimer?.invalidate()
+        let deadline = Date().addingTimeInterval(6)
+        while Date() < deadline && (camera == nil || latestImage == nil) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard camera != nil, let first = latestImage, let recorder = ClipRecorder(firstFrame: first) else {
+            print("[RayBan] Clip: glasses camera not ready")
+            keepCameraAlive()
+            return nil
+        }
+        clip = recorder
+        try? await Task.sleep(for: .seconds(seconds))
+        clip = nil
+        keepCameraAlive()
+        let url = await recorder.finish()
+        print("[RayBan] Clip: \(recorder.frames) frames \(url == nil ? "(too few, dropped)" : "saved")")
+        return url
+    }
+
     /// Restart the idle countdown; the camera turns off after a quiet stretch to save battery.
     /// Filming mode: the camera stays on, so "turn this on" doesn't wait for it to start.
     var keepCameraOn = false {
@@ -406,6 +431,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                     self.latestImage = image
                     self.frameCount += 1
                     self.framesSinceStart += 1
+                    self.clip?.append(image)
                     let now = Date()
                     if now.timeIntervalSince(self.lastCaptureTime) >= self.frameInterval {
                         self.lastCaptureTime = now

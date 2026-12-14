@@ -223,6 +223,7 @@ const mcp = new Server(
       '',
       'Messages arrive as <channel source="visionclaude" ...>.',
       'If the tag has a file_path attribute, Read that file — it is an image from the phone camera or glasses.',
+      'If the tag has a video_path attribute (kind="clip"), it is a short silent video from the glasses camera, recorded right after the sentence quoted in the message. Don\'t Read it and don\'t reply to it: the phone is not waiting for an answer.',
       '',
       'IMPORTANT VISION INSTRUCTIONS:',
       '- When an image is attached, ALWAYS describe what you see with high specificity.',
@@ -423,6 +424,27 @@ function deliver(
   log(`← ${source}: ${text.slice(0, 60)}${image ? ` [+image: ${image.name}]` : ''}`)
 }
 
+// A short video clip from the glasses, recorded right after a spoken sentence.
+// No reply is expected, so it doesn't touch pendingHeard.
+function deliverClip(spoken: string, source: 'iphone' | 'rayban', videoPath: string): void {
+  void mcp.notification({
+    method: 'notifications/claude/channel',
+    params: {
+      content: `(video clip from the glasses, recorded right after: "${spoken.replace(/"/g, "'").slice(0, 300)}")`,
+      meta: {
+        chat_id: source,
+        message_id: nextId(),
+        user: 'phone',
+        source,
+        kind: 'clip',
+        ts: new Date().toISOString(),
+        video_path: videoPath,
+      },
+    },
+  })
+  log(`🎬 ${source} clip for: ${spoken.slice(0, 60)}`)
+}
+
 // ── HTTP + WebSocket Server ─────────────────────────────────────────────────
 function mime(ext: string) {
   const m: Record<string, string> = {
@@ -498,8 +520,26 @@ Bun.serve({
     }
 
     // ── Auth-protected endpoints ────────────────────────────────────────
-    if (['/upload', '/message', '/files/'].some(p => url.pathname.startsWith(p)) && !checkAuth(req)) {
+    if (['/upload', '/message', '/files/', '/clip'].some(p => url.pathname.startsWith(p)) && !checkAuth(req)) {
       return unauthorized()
+    }
+
+    // ── Video clip from the glasses ─────────────────────────────────────
+    if (url.pathname === '/clip' && req.method === 'POST') {
+      return (async () => {
+        const form = await req.formData()
+        const spoken = String(form.get('for') ?? '')
+        const source = (String(form.get('source') ?? 'rayban')) as 'iphone' | 'rayban'
+        const f = form.get('video')
+        if (!(f instanceof File) || f.size === 0) return new Response('no video', { status: 400 })
+        if (f.size > 40 * 1024 * 1024) return new Response('clip too large', { status: 413 })
+        mkdirSync(INBOX_DIR, { recursive: true })
+        const path = join(INBOX_DIR, `${Date.now()}-${source}-clip.mp4`)
+        writeFileSync(path, Buffer.from(await f.arrayBuffer()))
+        log(`🎬 saved ${source} clip: ${path} (${(f.size / 1024).toFixed(0)}KB)`)
+        deliverClip(spoken, source, path)
+        return new Response(null, { status: 204 })
+      })()
     }
 
     // ── Image upload from iOS app ───────────────────────────────────────

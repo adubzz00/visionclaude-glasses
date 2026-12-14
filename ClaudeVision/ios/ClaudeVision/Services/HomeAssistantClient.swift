@@ -43,15 +43,28 @@ struct HomeAssistantClient {
         if !Set(words).isDisjoint(with: strong) { return true }
         // Shop inspections: starting a car (read the repair order) and calling out damage
         // should come with a photo without the technician having to double-press.
-        let shop: Set<String> = ["inspection", "inspect", "ro", "order",
-            "ripped", "torn", "tore", "leak", "leaking", "leaks", "seeping", "cracked", "cracking",
-            "broken", "worn", "bent", "rusted", "damaged", "missing", "loose", "play", "dry", "rotted"]
-        if !Set(words).isDisjoint(with: shop) { return true }
+        let shop: Set<String> = ["inspection", "inspect", "ro", "order"]
+        if !Set(words).isDisjoint(with: shop) || wantsClip(text) { return true }
         let things: Set<String> = ["lamp", "light", "lights", "thing", "one", "device", "speaker", "tv", "switch", "plug", "room"]
         for (i, w) in words.enumerated() where w == "that" && i + 1 < words.count && things.contains(words[i + 1]) {
             return true
         }
         return words.contains("here") && words.contains("in")
+    }
+
+    /// Shop inspections: the technician called out a failed part ("bushing is torn") or asked
+    /// for a video ("video that", "record this"). These get a photo right away plus a short
+    /// clip from the glasses camera.
+    static func wantsClip(_ text: String) -> Bool {
+        let words = Set(text.lowercased()
+            .components(separatedBy: CharacterSet.letters.union(CharacterSet(charactersIn: "'")).inverted)
+            .filter { !$0.isEmpty })
+        let failure: Set<String> = [
+            "ripped", "torn", "tore", "leak", "leaking", "leaks", "seeping", "cracked", "cracking",
+            "broken", "worn", "bent", "rusted", "damaged", "missing", "loose", "play", "dry", "rotted",
+            "seized", "bulging", "chewed",
+            "video", "record", "film", "clip"]
+        return !words.isDisjoint(with: failure)
     }
 
     static func needsVision(_ text: String) -> Bool {

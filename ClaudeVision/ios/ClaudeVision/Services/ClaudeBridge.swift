@@ -332,6 +332,32 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
         print("[Bridge] Uploaded \(source) image (\(image.count / 1024)KB)")
     }
 
+    /// Send a short glasses video clip, tagged with the sentence that triggered it.
+    func uploadClip(for spokenText: String, video: Data, source: String = "rayban") async throws {
+        let url = config.baseURL.appendingPathComponent("clip")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        if !config.trimmedToken.isEmpty {
+            request.setValue("Bearer \(config.trimmedToken)", forHTTPHeaderField: "Authorization")
+        }
+        let boundary = "VisionClaude-\(UUID().uuidString)"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        var body = Data()
+        for (key, value) in [("for", spokenText), ("source", source)] {
+            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
+        }
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"video\"; filename=\"clip.mp4\"\r\nContent-Type: video/mp4\r\n\r\n".data(using: .utf8)!)
+        body.append(video)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        request.httpBody = body
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 204 else {
+            throw ClaudeBridgeError.serverError(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0, message: "Clip upload failed")
+        }
+        print("[Bridge] Uploaded clip (\(video.count / 1024)KB)")
+    }
+
     // MARK: - Gateway Mode (REST fallback)
 
     func chatREST(text: String, images: [Data] = []) async throws -> ChatResponse {
