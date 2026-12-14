@@ -41,6 +41,12 @@ struct HomeAssistantClient {
             .filter { !$0.isEmpty }
         let strong: Set<String> = ["this", "these", "those", "look", "looking", "see", "seeing", "remember"]
         if !Set(words).isDisjoint(with: strong) { return true }
+        // Shop inspections: starting a car (read the repair order) and calling out damage
+        // should come with a photo without the technician having to double-press.
+        let shop: Set<String> = ["inspection", "inspect", "ro", "order",
+            "ripped", "torn", "tore", "leak", "leaking", "leaks", "seeping", "cracked", "cracking",
+            "broken", "worn", "bent", "rusted", "damaged", "missing", "loose", "play", "dry", "rotted"]
+        if !Set(words).isDisjoint(with: shop) { return true }
         let things: Set<String> = ["lamp", "light", "lights", "thing", "one", "device", "speaker", "tv", "switch", "plug", "room"]
         for (i, w) in words.enumerated() where w == "that" && i + 1 < words.count && things.contains(words[i + 1]) {
             return true
