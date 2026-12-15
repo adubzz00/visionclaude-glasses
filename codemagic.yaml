@@ -1,0 +1,44 @@
+# Backup build service for when GitHub has no Macs free: https://codemagic.io (free tier: 500 Mac minutes a month).
+# Same steps as .github/workflows/build-ipa.yml. Produces VisionClaude-unsigned.ipa to install with Sideloadly.
+workflows:
+  unsigned-ipa:
+    name: Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: latest
+    scripts:
+      - name: Check Xcode (needs 26.4+)
+        script: |
+          xcodebuild -version
+          VER=$(xcodebuild -version | head -1 | awk '{print $2}')
+          if [ "$(printf '%s\n26.4\n' "$VER" | sort -V | head -1)" != "26.4" ]; then
+            echo "This machine has Xcode $VER; the project needs 26.4 or later."; exit 1
+          fi
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Write Local.xcconfig
+        script: |
+          cd ClaudeVision/ios
+          printf 'DEVELOPMENT_TEAM = 0000000000\nPRODUCT_BUNDLE_IDENTIFIER = com.adubzz00.visionclaude\n' > Config/Local.xcconfig
+      - name: Generate Xcode project
+        script: cd ClaudeVision/ios && xcodegen generate
+      - name: Build for iPhone without signing
+        script: |
+          cd ClaudeVision/ios
+          xcodebuild -project ClaudeVision.xcodeproj -scheme ClaudeVision \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package .ipa
+        script: |
+          cd ClaudeVision/ios
+          APP=build/Build/Products/Release-iphoneos/ClaudeVision.app
+          test -d "$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          (cd out && zip -qr ../VisionClaude-unsigned.ipa Payload)
+          ls -lh VisionClaude-unsigned.ipa
+    artifacts:
+      - ClaudeVision/ios/VisionClaude-unsigned.ipa
