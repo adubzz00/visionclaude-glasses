@@ -48,6 +48,8 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     private var cameraStartBegan = Date.distantPast
     private var cameraIdleTimer: Timer?
     private var clip: ClipRecorder?
+    private var photoWaiter: ((Data?) -> Void)?
+    private var photoRequest = 0
     private static let cameraIdleSeconds: TimeInterval = 10
     private var deviceSelector: AutoDeviceSelector?
     private let sessionTokens = ListenerTokenBag()
@@ -293,7 +295,16 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         let deadline = Date().addingTimeInterval(timeout)
         // Skip the first few frames while exposure settles.
         let settle = Self.usesWiFiStreaming ? 12 : 8
+        var triedStill = false
         while Date() < deadline {
+            if !triedStill, camera != nil, framesSinceStart >= settle, latestImage != nil {
+                triedStill = true
+                // A real still from the glasses camera is much sharper than a video frame.
+                if let still = await captureStill() {
+                    keepCameraAlive()
+                    return still
+                }
+            }
             if camera != nil, framesSinceStart >= settle, let image = latestImage,
                let jpeg = image.jpegData(compressionQuality: jpegQuality) {
                 print("[RayBan] Captured frame after \(framesSinceStart) frames, \(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale)) (\(jpeg.count) bytes)")
@@ -305,6 +316,43 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         print("[RayBan] No frame within \(timeout)s (camera \(camera == nil ? "never started" : "started, \(framesSinceStart) frames"), starting: \(cameraStarting), app \(UIApplication.shared.applicationState == .background ? "in background" : "in foreground"))")
         keepCameraAlive()
         return latestFrame
+    }
+
+    /// Ask the glasses for a still photo (sharper than a stream frame). Returns JPEG data, or nil if
+    /// the glasses refuse or nothing arrives within `timeout` (the caller then uses a video frame).
+    @MainActor
+    func captureStill(timeout: TimeInterval = 4) async -> Data? {
+        guard let camera, photoWaiter == nil else { return nil }
+        photoRequest += 1
+        let request = photoRequest
+        // Whoever takes photoWaiter first (the photo or the timeout) resumes the wait, exactly once.
+        let photo: Data? = await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
+            photoWaiter = { data in cont.resume(returning: data) }
+            guard camera.stream.capturePhoto(format: .jpeg) else {
+                print("[RayBan] Still photo refused; using a video frame")
+                photoWaiter = nil
+                cont.resume(returning: nil)
+                return
+            }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(timeout))
+                guard let self, self.photoRequest == request, let waiter = self.photoWaiter else { return }
+                print("[RayBan] No still photo within \(timeout)s; using a video frame")
+                self.photoWaiter = nil
+                waiter(nil)
+            }
+        }
+        guard let photo else { return nil }
+        // Keep it a size Claude and the dashboard handle quickly: longest side 2400 px.
+        guard let image = UIImage(data: photo) else { return photo }
+        let px = max(image.size.width * image.scale, image.size.height * image.scale)
+        print("[RayBan] Still photo \(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale)) (\(photo.count) bytes)")
+        if px <= 2400 { return photo }
+        let scale = 2400 / px
+        let size = CGSize(width: image.size.width * image.scale * scale, height: image.size.height * image.scale * scale)
+        let format = UIGraphicsImageRendererFormat.default(); format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        return small.jpegData(compressionQuality: 0.9) ?? photo
     }
 
     /// Record a short silent clip from the glasses camera (default 4 s). Returns the MP4 file, or nil.
@@ -388,13 +436,12 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             return
         }
 
-        // Wi-Fi build (paid Apple team, VC_WIFI_STREAMING = YES): full 720x1280 @ 30fps, so Claude can
-        // read small text. Bluetooth Classic (free Apple ID): 504x896 @ 15fps to fit the bandwidth.
-        // Either way the SDK lowers quality on its own if the link can't keep up.
+        // The top size Meta streams to apps: 720x1280. Wi-Fi build at 30fps; Bluetooth at 24fps.
+        // (SDK 1.1.1 lifted a 500 kbps cap; the SDK still lowers quality on its own if the link can't keep up.)
         let config = Self.usesWiFiStreaming
             ? StreamConfiguration(videoCodec: .raw, resolution: .high, frameRate: 30)
-            : StreamConfiguration(videoCodec: .raw, resolution: .medium, frameRate: 15)
-        print("[RayBan] Requesting \(Self.usesWiFiStreaming ? "720x1280 @ 30fps (Wi-Fi build)" : "504x896 @ 15fps (Bluetooth build)")")
+            : StreamConfiguration(videoCodec: .raw, resolution: .high, frameRate: 24)
+        print("[RayBan] Requesting 720x1280 @ \(Self.usesWiFiStreaming ? "30fps (Wi-Fi build)" : "24fps (Bluetooth build)")")
         do {
             guard let newCamera = try session.addCamera(config: config) else {
                 connectionStatus = .error("Couldn't create the glasses camera. Try again.")
@@ -442,6 +489,17 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                             }
                         }
                     }
+                }
+            }.store(in: streamTokens)
+
+            stream.photoDataPublisher.listen { [weak self] (photo: PhotoData) in
+                let data = photo.data
+                let isJPEG = photo.format == .jpeg
+                Task { @MainActor [weak self] in
+                    guard let self, let waiter = self.photoWaiter else { return }
+                    self.photoWaiter = nil
+                    // Asked for JPEG; convert just in case the glasses sent HEIC.
+                    waiter(isJPEG ? data : (UIImage(data: data)?.jpegData(compressionQuality: 0.9) ?? data))
                 }
             }.store(in: streamTokens)
 

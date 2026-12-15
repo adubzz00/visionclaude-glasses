@@ -14,7 +14,7 @@ configFiles:
 packages:
   meta-wearables-dat-ios:
     url: https://github.com/meta/meta-wearables-dat-ios
-    exactVersion: "1.1.0"
+    exactVersion: "1.1.1"
 
 targets:
   ClaudeVision:

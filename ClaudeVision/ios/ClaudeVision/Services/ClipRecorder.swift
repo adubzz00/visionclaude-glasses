@@ -26,7 +26,7 @@ final class ClipRecorder {
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: Int(size.width),
             AVVideoHeightKey: Int(size.height),
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 2_000_000],
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000],
         ])
         input.expectsMediaDataInRealTime = true
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
